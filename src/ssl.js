@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { hostname } from 'node:os';
+import { X509Certificate } from 'node:crypto';
 import { dirname } from 'node:path';
 import selfsigned from 'selfsigned';
 import config from './config.js';
@@ -14,8 +15,10 @@ export async function loadOrGenerateCert() {
 
   if (existsSync(certPath) && existsSync(keyPath)) {
     logger.info('Loading existing SSL certificate...');
+    const cert = readFileSync(certPath);
+    logFingerprint(cert);
     return {
-      cert: readFileSync(certPath),
+      cert,
       key: readFileSync(keyPath),
     };
   }
@@ -41,9 +44,23 @@ export async function loadOrGenerateCert() {
   writeFileSync(certPath, pems.cert);
   writeFileSync(keyPath, pems.private);
   logger.info(`SSL certificate saved to ${certPath} and ${keyPath}`);
+  logFingerprint(pems.cert);
 
   return {
     cert: pems.cert,
     key: pems.private,
   };
+}
+
+/**
+ * Logs the SHA-256 fingerprint of the certificate so users can verify it when a client asks
+ * them to trust a self-signed certificate.
+ * @param {string|Buffer} cert - PEM certificate (the first one in a chain is used)
+ */
+function logFingerprint(cert) {
+  try {
+    logger.info(`SSL certificate SHA-256 fingerprint: ${new X509Certificate(cert).fingerprint256}`);
+  } catch (err) {
+    logger.warn(`Could not read SSL certificate fingerprint: ${err.message}`);
+  }
 }
