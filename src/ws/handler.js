@@ -33,6 +33,7 @@ import {
   handleConnectTransport,
   handleProduce,
   handleConsumerResume,
+  handleRestartIce,
   handleMuteState,
   handleVoiceRequest,
   handleVoiceCancelRequest,
@@ -90,6 +91,9 @@ import {
 import { handleFriendRequest, handleFriendAccept, handleFriendReject, handleFriendList, handleFriendRemove } from './friends.js';
 import { handlePresenceSubscribe, handlePresenceUnsubscribe } from './presence.js';
 import { handleMeetJoin, handleMeetCreateInvite, handleMeetDeleteInvite, handleMeetListInvites } from './meet.js';
+import { handleAuthChallenge } from './auth.js';
+import { handleUploadToken } from './upload-tokens.js';
+import { collectProofHosts } from '../auth/identity-proof.js';
 import { incrementCounter } from '../metrics.js';
 
 let wss;
@@ -116,6 +120,7 @@ export function initWebSocket(server) {
   wss.on('connection', (ws, req) => {
     const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress;
     ws._ip = ip;
+    ws._authHosts = collectProofHosts(req.headers, config.auth.allowedHosts);
 
     const maxPerIp = config.maxConnectionsPerIp;
     if (maxPerIp > 0) {
@@ -148,6 +153,10 @@ export function initWebSocket(server) {
       const { type, id, data } = msg;
       if (!type || typeof type !== 'string') {
         return send(ws, 'server:error', { code: 'INVALID_TYPE', message: 'Missing message type.' });
+      }
+
+      if (type === 'server:auth-challenge') {
+        return handleAuthChallenge(ws, id);
       }
 
       if (type === 'server:connect') {
@@ -268,6 +277,8 @@ async function routeMessage(client, type, data, id) {
         return handleFileList(client, data, id);
       case 'file:delete':
         return handleFileDelete(client, data, id);
+      case 'file:upload-token':
+        return handleUploadToken(client, data, id);
 
       case 'voice:get-rtp-capabilities':
         return await handleGetRtpCapabilities(client, data, id);
@@ -281,6 +292,8 @@ async function routeMessage(client, type, data, id) {
         return await handleProduce(client, data, id);
       case 'voice:consumer-resume':
         return await handleConsumerResume(client, data, id);
+      case 'voice:restart-ice':
+        return await handleRestartIce(client, data, id);
       case 'voice:mute-state':
         return handleMuteState(client, data, id);
       case 'voice:request':

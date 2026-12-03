@@ -1,19 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import * as openpgp from 'openpgp';
 import state from '../state.js';
 import config from '../config.js';
 import logger from '../logger.js';
 import { send, broadcast } from './handler.js';
 import { PERMISSIONS } from '../permissions.js';
+import { resolveIdentity } from './auth.js';
 import {
   createMeetInvite,
   getMeetInvite,
   incrementMeetInviteUse,
   deleteMeetInvite,
   listMeetInvites,
-  findIdentityByFingerprint,
-  insertIdentity,
   assignRole,
+  getUserRoles,
   getUserPermissions,
   getUserBadge,
   getUserRoleColor,
@@ -50,7 +49,7 @@ export function getValidInvite(inviteId) {
  * @param {string} ip
  */
 export async function handleMeetJoin(ws, data, msgId, ip) {
-  const { inviteId, nickname, publicKey } = data;
+  const { inviteId, nickname, publicKey, signature } = data;
 
   if (!inviteId || typeof inviteId !== 'string') {
     return send(ws, 'server:error', { code: 'INVALID_INVITE', message: 'Invite ID is required.' }, msgId);
@@ -83,35 +82,17 @@ export async function handleMeetJoin(ws, data, msgId, ip) {
     return send(ws, 'server:error', { code: 'INVALID_INVITE', message: 'The channel for this invite no longer exists.' }, msgId);
   }
 
-  if (!publicKey || typeof publicKey !== 'string') {
-    return send(ws, 'server:error', { code: 'INVALID_KEY', message: 'Public key is required.' }, msgId);
+  const identity = await resolveIdentity(ws, { publicKey, signature, nickname: trimmed, keyRequired: true });
+  if (!identity.ok) {
+    return send(ws, 'server:error', identity.error, msgId);
   }
-
-  let fingerprint;
-  try {
-    const key = await openpgp.readKey({ armoredKey: publicKey });
-    fingerprint = key.getFingerprint();
-  } catch {
-    return send(ws, 'server:error', { code: 'INVALID_KEY', message: 'Invalid public key.' }, msgId);
-  }
-
-  const clientId = randomUUID();
-  let userId;
-
-  const existing = findIdentityByFingerprint(fingerprint);
-  if (existing) {
-    userId = existing.user_id;
-  } else {
-    userId = randomUUID();
-    insertIdentity({
-      userId,
-      publicKey,
-      fingerprint,
-      name: trimmed,
-      createdAt: Date.now(),
-    });
+  const { userId } = identity;
+  if (identity.isNew) {
     assignRole(userId, 'guest');
+  } else if (!identity.verified && getUserRoles(userId).some((role) => role.id !== 'guest')) {
+    return send(ws, 'server:error', { code: 'IDENTITY_PROOF_REQUIRED', message: 'This identity requires a signed identity proof.' }, msgId);
   }
+  const clientId = randomUUID();
 
   const permissions = getUserPermissions(userId);
   const badge = getUserBadge(userId);
@@ -188,16 +169,20 @@ export async function handleMeetJoin(ws, data, msgId, ip) {
     }
   }
 
-  broadcast('server:client-joined', {
+  broadcast(
+    'server:client-joined',
+    {
+      clientId,
+      userId,
+      nickname: trimmed,
+      channelId: channel.id,
+      badge,
+      roleColor,
+      rolePosition,
+      fingerprint: null,
+    },
     clientId,
-    userId,
-    nickname: trimmed,
-    channelId: channel.id,
-    badge,
-    roleColor,
-    rolePosition,
-    fingerprint: null,
-  }, clientId);
+  );
 
   logger.info(`Meet guest connected: ${trimmed} (${clientId}, invite=${inviteId}, channel=${channel.name})`);
 }

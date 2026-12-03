@@ -5,6 +5,7 @@ import config, { updateConfig } from '../config.js';
 import state from '../state.js';
 import { broadcast } from '../ws/handler.js';
 import { getMimeType } from './utils.js';
+import { consumeUploadToken } from '../ws/upload-tokens.js';
 
 const dataDir = resolve('data');
 
@@ -13,11 +14,13 @@ const dataDir = resolve('data');
  * @returns {object|null} The client with manage_settings permission, or null
  */
 function getIconClient(req) {
-  const clientId = req.headers['x-client-id'];
-  if (!clientId) {
-    return null;
+  const uploadToken = req.headers['x-upload-token'];
+  let client;
+  if (uploadToken) {
+    client = consumeUploadToken(uploadToken, 'icon')?.client;
+  } else if (!config.auth.strict && req.headers['x-client-id']) {
+    client = state.clients.get(req.headers['x-client-id']);
   }
-  const client = state.clients.get(clientId);
   if (!client || !client.permissions.has('server.manage_settings')) {
     return null;
   }

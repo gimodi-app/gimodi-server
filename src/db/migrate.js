@@ -10,6 +10,7 @@ import migration008 from './migrations/008-friend-requests.js';
 import migration009 from './migrations/009-dm-replies-reactions.js';
 import migration010 from './migrations/010-conversations.js';
 import migration011 from './migrations/011-meet-invites.js';
+import migration012 from './migrations/012-identity-verified.js';
 import logger from '../logger.js';
 
 /** @type {Array<[string, function]>} */
@@ -25,6 +26,7 @@ const MIGRATIONS = [
   ['009-dm-replies-reactions', migration009],
   ['010-conversations', migration010],
   ['011-meet-invites', migration011],
+  ['012-identity-verified', migration012],
 ];
 
 /**

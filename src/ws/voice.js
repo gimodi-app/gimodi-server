@@ -99,6 +99,24 @@ export async function handleConnectTransport(client, data, id) {
 }
 
 /**
+ * Restarts ICE on one of the client's transports, e.g. after a network change on mobile.
+ * data: { transportId } → voice:ice-restarted { transportId, iceParameters }
+ * @param {object} client
+ * @param {object} data
+ * @param {string} [id]
+ */
+export async function handleRestartIce(client, data, id) {
+  const { transportId } = data;
+  const transport = [client.sendTransport, client.recvTransport].find((t) => t && t.id === transportId);
+  if (!transport) {
+    return send(client.ws, 'server:error', { code: 'UNKNOWN_TRANSPORT', message: 'Transport not found.' }, id);
+  }
+  const iceParameters = await transport.restartIce();
+  logger.info(`[voice] ${client.nickname}: ICE restarted on transport ${transportId}`);
+  send(client.ws, 'voice:ice-restarted', { transportId, iceParameters }, id);
+}
+
+/**
  * @param {object} client
  * @param {object} data
  * @param {string} [id]

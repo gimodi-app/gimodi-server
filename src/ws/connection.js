@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import * as openpgp from 'openpgp';
 import logger from '../logger.js';
 import config from '../config.js';
 import { incrementCounter } from '../metrics.js';
@@ -13,8 +12,6 @@ import { PERMISSIONS } from '../permissions.js';
 import {
   isBanned,
   isBannedByUserId,
-  findIdentityByFingerprint,
-  insertIdentity,
   getUserPermissions,
   getUserBadge,
   getUserRoleColor,
@@ -34,6 +31,9 @@ import { deliverPendingFriendRequests } from './friends.js';
 import { cleanupClientMedia, maybeCloseRouter } from '../media/room.js';
 import { checkTemporaryChannel, hasChannelVisibility } from './channels.js';
 import { notifyPresenceChange, cleanupPresence } from './presence.js';
+import { resolveIdentity } from './auth.js';
+import { revokeUploadTokens } from './upload-tokens.js';
+import { PROTOCOL_VERSION, PROTOCOL_FEATURES } from '../protocol.js';
 
 /**
  * Broadcasts a server event message to all connected clients.
@@ -64,7 +64,7 @@ function broadcastServerEvent(content) {
  * @param {string} ip
  */
 export async function handleConnect(ws, data, msgId, ip) {
-  const { nickname, password, clientVersion, publicKey, mode } = data;
+  const { nickname, password, clientVersion, publicKey, signature, mode } = data;
   const observeMode = mode === 'observe';
 
   if (!nickname || typeof nickname !== 'string' || nickname.trim().length === 0) {
@@ -88,30 +88,11 @@ export async function handleConnect(ws, data, msgId, ip) {
     return send(ws, 'server:error', { code: 'SERVER_FULL', message: 'Server is full.' }, msgId);
   }
 
-  let userId = null;
-  let fingerprint = null;
-  if (publicKey && typeof publicKey === 'string') {
-    try {
-      const key = await openpgp.readKey({ armoredKey: publicKey });
-      fingerprint = key.getFingerprint();
-
-      const existing = findIdentityByFingerprint(fingerprint);
-      if (existing) {
-        userId = existing.user_id;
-      } else {
-        userId = randomUUID();
-        insertIdentity({
-          userId,
-          publicKey,
-          fingerprint,
-          name: trimmed,
-          createdAt: Date.now(),
-        });
-      }
-    } catch (err) {
-      logger.warn(`Invalid public key from ${trimmed}: ${err.message}`);
-    }
+  const identity = await resolveIdentity(ws, { publicKey, signature, nickname: trimmed });
+  if (!identity.ok) {
+    return send(ws, 'server:error', identity.error, msgId);
   }
+  const { userId, fingerprint, verified: identityVerified } = identity;
 
   if (userId && isBannedByUserId(userId)) {
     return send(ws, 'server:error', { code: 'BANNED', message: 'You are banned from this server.' }, msgId);
@@ -171,6 +152,7 @@ export async function handleConnect(ws, data, msgId, ip) {
     id: clientId,
     userId,
     fingerprint,
+    identityVerified,
     nickname: trimmed,
     ws,
     channelId: null,
@@ -205,6 +187,9 @@ export async function handleConnect(ws, data, msgId, ip) {
         userId,
         serverName: config.name,
         iconHash: config.icon?.hash || null,
+        identityVerified,
+        protocolVersion: PROTOCOL_VERSION,
+        features: PROTOCOL_FEATURES,
         mode: 'observe',
         clients: state.getClientList(),
       },
@@ -247,6 +232,9 @@ export async function handleConnect(ws, data, msgId, ip) {
       maxFileSize: config.files.maxFileSize,
       tempChannelDeleteDelay: config.chat.tempChannelDeleteDelay || 180,
       supportedVersions,
+      protocolVersion: PROTOCOL_VERSION,
+      features: PROTOCOL_FEATURES,
+      identityVerified,
       channels: state.getChannelList().filter((ch) => {
         const channel = state.channels.get(ch.id);
         return !channel || hasChannelVisibility(client, channel);
@@ -362,6 +350,9 @@ export function handleUpgrade(client, data, msgId) {
       maxFileSize: config.files.maxFileSize,
       tempChannelDeleteDelay: config.chat.tempChannelDeleteDelay || 180,
       supportedVersions,
+      protocolVersion: PROTOCOL_VERSION,
+      features: PROTOCOL_FEATURES,
+      identityVerified: !!client.identityVerified,
       channels: state.getChannelList().filter((ch) => {
         const channel = state.channels.get(ch.id);
         return !channel || hasChannelVisibility(client, channel);
@@ -436,6 +427,7 @@ export function handleDisconnect(ws) {
 
   cleanupClientMedia(client);
   cleanupPresence(clientId);
+  revokeUploadTokens(clientId);
   state.removeClient(clientId);
 
   if (client.fingerprint && !wasObserve) {

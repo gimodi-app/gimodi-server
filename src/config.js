@@ -40,6 +40,10 @@ const defaults = {
   webPath: null,
   meetPath: null,
   meetUrl: null,
+  auth: {
+    strict: false,
+    allowedHosts: null,
+  },
 };
 
 /** @type {Record<string, {key: string, type: string}>} */
@@ -70,6 +74,8 @@ const ENV_MAP = {
   GIMODI_WEB_PATH: { key: 'webPath', type: 'string' },
   GIMODI_MEET_PATH: { key: 'meetPath', type: 'string' },
   GIMODI_MEET_URL: { key: 'meetUrl', type: 'string' },
+  GIMODI_AUTH_STRICT: { key: 'auth.strict', type: 'boolean' },
+  GIMODI_AUTH_ALLOWED_HOSTS: { key: 'auth.allowedHosts', type: 'string' },
 };
 
 /**

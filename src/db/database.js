@@ -418,7 +418,16 @@ export function getAllIdentities() {
 }
 
 /**
- * Updates the last_seen_at timestamp for a user.
+ * Records the first successful identity proof of a user (keeps the earliest timestamp).
+ * @param {string} userId
+ * @param {number} timestamp
+ */
+export function markIdentityVerified(userId, timestamp) {
+  db.prepare('UPDATE identities SET verified_at = COALESCE(verified_at, ?) WHERE user_id = ?').run(timestamp, userId);
+}
+
+/**
+ * Updates the last seen timestamp of an identity.
  * @param {string} userId
  * @param {number} timestamp
  */

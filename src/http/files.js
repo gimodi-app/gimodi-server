@@ -7,6 +7,7 @@ import { insertFile, getFile, insertMessage } from '../db/database.js';
 import { send } from '../ws/handler.js';
 import { contentDisposition, getMimeType } from './utils.js';
 import { incrementCounter } from '../metrics.js';
+import { consumeUploadToken } from '../ws/upload-tokens.js';
 
 const uploadsDir = resolve(config.files.storagePath);
 mkdirSync(uploadsDir, { recursive: true });
@@ -17,16 +18,28 @@ mkdirSync(uploadsDir, { recursive: true });
  */
 export function handleFileUpload(req, res) {
   const channelId = req.headers['x-channel-id'];
-  const clientId = req.headers['x-client-id'];
   const filename = req.headers['x-filename'];
+  const uploadToken = req.headers['x-upload-token'];
 
-  if (!channelId || !clientId || !filename) {
+  if (!channelId || !filename || (!uploadToken && !req.headers['x-client-id'])) {
     res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Missing required headers: X-Channel-Id, X-Client-Id, X-Filename' }));
+    res.end(JSON.stringify({ error: 'Missing required headers: X-Channel-Id, X-Upload-Token, X-Filename' }));
     return;
   }
 
-  const client = state.clients.get(clientId);
+  let client;
+  if (uploadToken) {
+    const grant = consumeUploadToken(uploadToken, 'file');
+    client = grant && grant.channelId === channelId ? grant.client : null;
+  } else if (config.auth.strict) {
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Upload token required' }));
+    return;
+  } else {
+    client = state.clients.get(req.headers['x-client-id']);
+  }
+  const clientId = client?.id;
+
   if (!client || client.channelId !== channelId) {
     res.writeHead(403, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Client not found or not in channel' }));
